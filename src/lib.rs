@@ -20,6 +20,28 @@ struct Mod;
 
 #[mod_api::horizon_mod]
 impl mod_api::Hooks for Mod {
+    /// Attach the beam-tint part to every Cloud Glass block: the part's
+    /// `beacon_color_multiplier` answers the dye colour a beacon beam
+    /// through that block takes, on both sides.
+    fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+        for (name, _) in runtime::DIFFUSE {
+            let key = r.block_key(&format!("cloudglass:{name}_cloud_glass"));
+            r.block_part(key, support::CloudGlassPart);
+        }
+    }
+
+    /// A note block is about to play: over a Cloud Glass block it plays the
+    /// hat, upstream's `instrument(HAT)`. [`support::on_note_block_play`]
+    /// reads the block below the note block and sets the instrument.
+    fn note_block_play(
+        &self,
+        level: &dyn mod_api::LevelHost,
+        event: &mut mod_api::NoteBlockPlayEvent<'_>,
+    ) -> mod_api::Flow {
+        support::on_note_block_play(level, event);
+        mod_api::Flow::Continue
+    }
+
     /// Before the layer above vanilla's camera overlays: the eye overlay
     /// upstream's `ClientTick` registers there. [`support::on_gui_layer_pre`]
     /// reads the block at the player's eye and fills the frame with its dye

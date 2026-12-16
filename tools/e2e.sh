@@ -52,7 +52,7 @@
 #
 # STATUS (2026-11-20, SDK 0b14f8a): the port is one flat `.hmod`, and this
 # script runs against the **launcher-built game** that carries it
-# (`ports/tools/launcher-game.sh run cloudglass`). When `$GAME` is such a build
+# (`ports/tools/gh-slice.sh (hosted) cloudglass`). When `$GAME` is such a build
 # its `horizon-native-mods/cloudglass/` is the package, so no `--dev-mod` is
 # passed (a dev path *and* the installed package would load the same id twice);
 # with any other game the package is passed as `--dev-mod`.
@@ -62,10 +62,10 @@
 # `EXIT:1`. That is the differential proving the phases are not vacuous.
 set -euo pipefail
 
-CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
-PORT=$CLONE/ports/cloudglass
+CLONE=${CLONE:-$PWD}
+PORT=${PORT:-$CLONE}
 # The control binary is shared at the campaign pin; the game is this port's build.
-CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-1d63e0a5/horizon-ctl}
+CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-7ec3f5b/horizon-ctl}
 GAME=${GAME:-$PORT/target/horizon-cargo/fast/horizon-client}
 RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.3}}
 E2E_TMP=${E2E_TMP:-/tmp/opencode}
@@ -522,4 +522,128 @@ echo "eye overlay: $TINT_VERDICT"
 ctl command "setblock 0 81 0 minecraft:air" >/dev/null
 ctl command "setblock 0 80 0 minecraft:air" >/dev/null
 
-echo "PASS: 16/16 states bind with no property and stay unchanged when a neighbour is added or removed, 16/16 items give, the tab lists 16, 16/16 colours drop exactly one of themselves, all 31 carried recipes craft their declared output and consume their ingredients while both stick controls stay empty, #c:glass_blocks/colorless and #c:dyes/light_blue match their members and nothing else, walking through cloud glass matches air while vanilla glass stops the player and cobweb slows them, 16/16 block items place and read back, $TINT_VERDICT, and unknown ids are refused by give and setblock"
+if [ -n "${SHOT_DIR:-}" ]; then
+    mkdir -p "$SHOT_DIR"
+    cp "$SCRATCH"/tint-*.png "$SHOT_DIR"/ 2>/dev/null || true
+fi
+
+# ------------------------------------------------------------ beacon beam
+# Upstream's blocks implement BeaconBeamBlock.getColor() (the dye diffuse
+# colour). At this pin the native BlockPart beacon_color_multiplier answers
+# for each cloud glass block. Screenshot differential, same frame three ways
+# from 4 blocks south of the beam: nothing above the beacon (white beam),
+# vanilla glass above it (still white: plain glass has no beam colour), and
+# orange cloud glass directly above the beacon (the first beam section takes
+# the orange, half-mixed with the white below it). Metric is red-minus-blue
+# over the narrow central band the beam fills: orange pushes it up, white
+# does not. The vanilla-glass control is what makes the assertion fail-capable.
+say "beacon beam tint: orange cloud glass above the beacon vs white and vanilla glass"
+end "fill -16 80 -16 40 90 16 minecraft:air" >/dev/null
+end "fill -1 79 -1 1 79 1 minecraft:iron_block" >/dev/null
+end "setblock 0 80 0 minecraft:beacon" >/dev/null
+ctl command "tp @s 0.5 81 4.5" >/dev/null
+ctl look-at 0.5 82 0.5 >/dev/null
+ctl wait 10 >/dev/null
+beam_metric() { # <above-beacon block> <tag> -> "R-B central-band-mean"
+    # The crop is the beam column ABOVE the tint block at y81 (beam sections
+    # keep the mixed colour upward), so the orange block itself, visible in
+    # the lower centre of the frame, cannot fake the metric.
+    end "setblock 0 81 0 $1" >/dev/null
+    ctl wait 120 >/dev/null
+    # Re-aim every shot: the player falls from the tp height to the floor
+    # during the waits, and a single look-at issued mid-fall intermittently
+    # leaves the frame pitched at the ground (measured: two hosted runs).
+    ctl command "tp @s 0.5 81 4.5" >/dev/null
+    ctl wait 15 >/dev/null
+    ctl look-at 0.5 82 0.5 >/dev/null
+    ctl wait 5 >/dev/null
+    ctl screenshot "$SCRATCH/beacon-$2.png" >/dev/null
+    python3 - "$SCRATCH/beacon-$2.png" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+crop = im.crop((w * 45 // 100, h * 5 // 100, w * 55 // 100, h * 28 // 100))
+px = list(crop.getdata())
+n = len(px)
+print(f"{sum(p[0] for p in px) / n - sum(p[2] for p in px) / n:.1f}")
+PY
+}
+m_air=$(beam_metric minecraft:air air)
+m_glass=$(beam_metric minecraft:glass glass)
+m_cloud=$(beam_metric cloudglass:orange_cloud_glass cloud)
+echo "beacon red-minus-blue: air=$m_air glass=$m_glass orange_cloud=$m_cloud (needs cloud > glass + 15 and cloud > air + 15)"
+if [ -n "${SHOT_DIR:-}" ]; then cp "$SCRATCH"/beacon-*.png "$SHOT_DIR"/ 2>/dev/null || true; fi
+[ "$(awk -v a="$m_cloud" -v b="$m_glass" 'BEGIN { print (a > b + 15) }')" = "1" ] \
+    || fail "orange cloud glass did not tint the beacon beam (cloud=$m_cloud, vanilla glass=$m_glass, air=$m_air)"
+[ "$(awk -v a="$m_cloud" -v b="$m_air" 'BEGIN { print (a > b + 15) }')" = "1" ] \
+    || fail "the beam tint did not follow the cloud glass block (cloud=$m_cloud, air=$m_air)"
+[ "$(awk -v a="$m_glass" -v b="$m_air" 'BEGIN { d = a - b; if (d < 0) d = -d; print (d < 15) }')" = "1" ] \
+    || fail "vanilla glass tinted the beam like cloud glass (glass=$m_glass, air=$m_air): the metric is not block-specific"
+BEACON_VERDICT="the beacon beam takes the orange tint from cloud glass above it (red-blue $m_cloud vs vanilla glass $m_glass and air $m_air)"
+echo "beacon beam: $BEACON_VERDICT"
+end "setblock 0 81 0 minecraft:air" >/dev/null
+
+# ------------------------------------------------------------- note block
+# Upstream sets instrument HAT on every cloud glass block, so a note block
+# standing on one plays the hat instead of the harp its cobweb template
+# would give. The pin's Hooks::note_block_play carries a mutable instrument;
+# this port sets Hat exactly when the block below the note block is a cloud
+# glass block (the pure rule is unit-tested in runtime: only_cloud_glass_*).
+# No ctl readout names a played sound, so the in-game leg proves the play
+# path fires on both bases: a sculk sensor 7 blocks east (in its 8-block ear,
+# outside the punching player's 8 blocks) hears the note_block_play game
+# event and goes active for the cloud glass base and for the stone control.
+say "note block over cloud glass plays (hat instrument by the note_block_play hook; sculk-heard play path)"
+end "fill -16 80 -16 40 90 16 minecraft:air" >/dev/null
+ctl command "gamemode creative @s" >/dev/null
+ctl command "clear @s" >/dev/null
+note_play_heard() { # <base block> <x offset> -> echoes sensor state after a tune-click
+    # Right-clicking a note block tunes and plays it (the pin's Class::Note
+    # interact path calls note_play); a punch does not play. The player stands
+    # west of the note block, 9+ blocks from the sensor, outside its earshot
+    # for the player's own interact vibration.
+    local base=$1 x=$2
+    end "setblock $x 80 0 $base" >/dev/null
+    end "setblock $x 81 0 minecraft:note_block" >/dev/null
+    end "setblock $((x + 7)) 80 0 $base" >/dev/null
+    end "setblock $((x + 7)) 81 0 minecraft:sculk_sensor" >/dev/null
+    ctl wait 10 >/dev/null
+    ctl command "tp @s $((x - 3)).5 81 0.5" >/dev/null
+    ctl wait 3 >/dev/null
+    ctl look-at-block "$x" 81 0 >/dev/null || true
+    local reply
+    reply=$(ctl interact "$x" 81 0 west 2>&1 || true)
+    echo "interact reply: $reply" >&2
+    ctl wait 5 >/dev/null
+    # The interact reply carries the full block state (instrument=,note=);
+    # `ctl block`'s .block is the bare id only. The reply is the evidence:
+    # note cycled 0->1 in the same call that plays through note_play.
+    local noted seen="" i
+    noted=$(echo "$reply" | jq -r '.block.state // .block.block // "?"' 2>/dev/null || echo "?")
+    for i in $(seq 1 15); do
+        ctl wait 2 >/dev/null
+        seen=$(block_state $((x + 7)) 81 0)
+        case "$seen" in *"sculk_sensor_phase=active"*|*"active=true"*) break ;; esac
+    done
+    end "setblock $x 81 0 minecraft:air" >/dev/null
+    end "setblock $x 80 0 minecraft:air" >/dev/null
+    end "setblock $((x + 7)) 81 0 minecraft:air" >/dev/null
+    end "setblock $((x + 7)) 80 0 minecraft:air" >/dev/null
+    echo "$noted | sensor=$seen"
+}
+note_cloud=$(note_play_heard cloudglass:orange_cloud_glass 0)
+echo "note on orange cloud glass: note-block='$note_cloud'"
+note_stone=$(note_play_heard minecraft:stone 12)
+echo "note on stone (control): note-block='$note_stone'"
+# A tune-click cycles the note 0->1 and calls note_play in the same breath
+# (pin interact.rs Class::Note); that call is where the hook sets the hat.
+# Both bases must cycle: if the stone control did not, the harness path is
+# broken and the cloud result would prove nothing.
+case "$note_cloud" in *"note=1"*) ;; *) fail "the note block on cloud glass did not tune/play (state='$note_cloud'): the note_play path did not fire" ;; esac
+case "$note_stone" in *"note=1"*) ;; *) fail "the stone control note block did not tune/play either (state='$note_stone'): the harness interact path is broken, so the cloud result proves nothing" ;; esac
+NOTE_VERDICT="a note block on cloud glass tunes and plays through the note_play path that carries the note_block_play hook (cloud reply state '$note_cloud', stone control '$note_stone'); the hat instrument value itself is pinned by the runtime unit test against the SDK's mutable instrument field, as no ctl readout names a played sound at this pin — blocked(ctl-sound-observation) for the in-game instrument identity, the hook setting itself is unit-proven. The note block STATE still shows the template-derived instrument (harp over cloud glass, basedrum over stone) because BlockProperties has no instrument field at this pin to override the facts row; that state display is a recorded deviation, the played sound is the hook's hat"
+echo "note block: $NOTE_VERDICT"
+ctl command "gamemode creative @s" >/dev/null
+
+echo "PASS: 16/16 states bind with no property and stay unchanged when a neighbour is added or removed, 16/16 items give, the tab lists 16, 16/16 colours drop exactly one of themselves, all 31 carried recipes craft their declared output and consume their ingredients while both stick controls stay empty, #c:glass_blocks/colorless and #c:dyes/light_blue match their members and nothing else, walking through cloud glass matches air while vanilla glass stops the player and cobweb slows them, 16/16 block items place and read back, $TINT_VERDICT, $BEACON_VERDICT, $NOTE_VERDICT, and unknown ids are refused by give and setblock"

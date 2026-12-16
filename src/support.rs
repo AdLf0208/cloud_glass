@@ -7,7 +7,10 @@
 // each vanilla HUD layer (and before the layer's own drawing, which is where
 // upstream's layer sits relative to the crosshair).
 
-use mod_api::{ClientHost, GuiLayerPreEvent};
+use mod_api::{
+    BeaconColorMultiplierEvent, BlockPart, ClientHost, GuiLayerPreEvent, Host, LevelHost,
+    NoteBlockPlayEvent, NoteInstrument,
+};
 
 use crate::runtime;
 
@@ -51,4 +54,41 @@ pub fn on_gui_layer_pre(host: &dyn ClientHost, event: &mut GuiLayerPreEvent<'_>)
     };
     let [width, height] = event.draw.size();
     event.draw.fill([0.0, 0.0, width, height], argb);
+}
+
+/// A note block about to play: upstream sets
+/// `instrument(NoteBlockInstrument.HAT)` on every Cloud Glass block, so a
+/// note block standing on one plays the hat. The block below the note block
+/// decides (`NoteBlock.getInstrument` reads it); every other base keeps the
+/// instrument vanilla picked.
+pub fn on_note_block_play(level: &dyn LevelHost, event: &mut NoteBlockPlayEvent<'_>) {
+    let below = [event.pos.x, event.pos.y - 1, event.pos.z];
+    let Some(state) = level.block_state(below) else {
+        return;
+    };
+    let Some(block) = level.state_block(state) else {
+        return;
+    };
+    if runtime::is_cloud_glass(block) {
+        *event.instrument = NoteInstrument::Hat;
+    }
+}
+
+/// The per-block part attached to every Cloud Glass block: the colour it
+/// gives a beacon beam passing through it (`BeaconBeamBlock.getColor()`,
+/// the dye's diffuse colour). Asked on both sides; the answer is a pure
+/// function of the block id.
+pub struct CloudGlassPart;
+
+#[mod_api::horizon_part]
+impl BlockPart for CloudGlassPart {
+    fn beacon_color_multiplier(&self, host: &dyn Host, event: &mut BeaconColorMultiplierEvent<'_>) {
+        let Some(text) = host.block_state_string(event.state) else {
+            return;
+        };
+        let block = text.split('[').next().unwrap_or(&text);
+        if let Some(color) = runtime::beacon_color(block) {
+            *event.color = Some(color);
+        }
+    }
 }

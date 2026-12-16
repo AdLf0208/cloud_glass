@@ -32,6 +32,20 @@ pub const DIFFUSE: [(&str, u32); 16] = [
 /// The tint a Cloud Glass block gives the eye overlay, from its block id:
 /// `cloudglass:orange_cloud_glass` -> orange's diffuse colour. None for any
 /// other block.
+/// Whether `block` is one of the sixteen cloud glass blocks.
+pub fn is_cloud_glass(block: &str) -> bool {
+    tint_for(block).is_some()
+}
+
+/// The colour `block` gives a beacon beam passing through it: upstream's
+/// `BeaconBeamBlock.getColor()` returns the dye's texture diffuse colour,
+/// the same value [`tint_for`] names. `None` for any other block, so the
+/// beam keeps vanilla's answer (white for the beacon, a stained glass
+/// block's dye, untinted through plain glass).
+pub fn beacon_color(block: &str) -> Option<u32> {
+    tint_for(block)
+}
+
 pub fn tint_for(block: &str) -> Option<u32> {
     let name = block
         .strip_prefix("cloudglass:")?
@@ -64,7 +78,7 @@ pub fn block_at(position: [f64; 3]) -> [i32; 3] {
 
 #[cfg(test)]
 mod tests {
-    use super::{DIFFUSE, block_at, overlay_argb, tint_for};
+    use super::{DIFFUSE, beacon_color, block_at, is_cloud_glass, overlay_argb, tint_for};
 
     /// One Cloud Glass colour: the vanilla dye it is named after and the
     /// `MapColor` id the block declares.
@@ -366,5 +380,55 @@ mod tests {
 
         assert_eq!(expected.len(), 31, "16 wool + 15 dye recipes");
         assert_eq!(carried, expected, "the carried recipe set moved");
+    }
+
+    /// Upstream's blocks implement `BeaconBeamBlock.getColor()`: the beam
+    /// takes the dye's diffuse colour (the same `getTintRgb` the overlay
+    /// uses), and no other block gains a colour from this mod.
+    #[test]
+    fn the_beacon_beam_takes_the_dye_colour() {
+        assert_eq!(
+            beacon_color("cloudglass:orange_cloud_glass"),
+            Some(0xF9_801D)
+        );
+        assert_eq!(
+            beacon_color("cloudglass:white_cloud_glass"),
+            Some(0xF9_FFFE)
+        );
+        for colour in COLOURS {
+            assert_eq!(
+                beacon_color(&colour.block_id()),
+                tint_for(&colour.block_id()),
+                "{} beam colour differs from its diffuse colour",
+                colour.name
+            );
+        }
+        assert_eq!(beacon_color("minecraft:glass"), None);
+        assert_eq!(beacon_color("minecraft:orange_stained_glass"), None);
+        assert_eq!(beacon_color("cloudglass:bogus_cloud_glass"), None);
+    }
+
+    /// Upstream sets `instrument(NoteBlockInstrument.HAT)` on every cloud
+    /// glass block: a note block standing on one plays the hat. Vanilla
+    /// blocks under a note block keep their own instrument.
+    #[test]
+    fn only_cloud_glass_sounds_the_hat_under_a_note_block() {
+        for colour in COLOURS {
+            assert!(
+                is_cloud_glass(&colour.block_id()),
+                "{} must sound the hat",
+                colour.name
+            );
+        }
+        for other in [
+            "minecraft:stone",
+            "minecraft:glass",
+            "minecraft:cobweb",
+            "minecraft:air",
+            "cloudglass:bogus_cloud_glass",
+            "other:orange_cloud_glass",
+        ] {
+            assert!(!is_cloud_glass(other), "{other} must keep its instrument");
+        }
     }
 }
