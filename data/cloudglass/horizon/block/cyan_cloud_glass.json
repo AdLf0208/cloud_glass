@@ -5,7 +5,8 @@
     "explosion_resistance": 0.3,
     "map_color": 23,
     "requires_tool": false,
-    "sounds": "minecraft:glass"
+    "sounds": "minecraft:glass",
+    "instrument": "HAT"
   },
   "item": true
 }
