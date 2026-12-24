@@ -179,6 +179,9 @@ def main() -> None:
                     "map_color": map_color,
                     "requires_tool": False,
                     "sounds": "minecraft:glass",
+                    # Upstream instrument(NoteBlockInstrument.HAT); the schema
+                    # spells the constant name, not the state value.
+                    "instrument": "HAT",
                 },
                 "item": True,
             },

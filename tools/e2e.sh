@@ -36,6 +36,10 @@
 #
 # SELFTEST=1 asserts that a mined cloud glass block drops nothing, so the run
 # must fail: the counterfactual proving the drop assertion can fail.
+# SELFTEST=<family> runs that family's counterfactual instead (instrument,
+# taborder, map): the inverted claim must fail the run, proving the positive
+# assertion can fail. SELFTEST=map inverts the real filled map's pixel id at
+# the orange column (it must not read its state's fallback id).
 #
 # RECIPE_SELFTEST=1 runs the recipe phase's counterfactual (a deliberately
 # wrong expected count must be rejected) and keeps the rest of the leg green,
@@ -52,7 +56,7 @@
 #
 # STATUS (2026-11-20, SDK 0b14f8a): the port is one flat `.hmod`, and this
 # script runs against the **launcher-built game** that carries it
-# (`ports/tools/launcher-game.sh run cloudglass`). When `$GAME` is such a build
+# (`ports/tools/gh-slice.sh (hosted) cloudglass`). When `$GAME` is such a build
 # its `horizon-native-mods/cloudglass/` is the package, so no `--dev-mod` is
 # passed (a dev path *and* the installed package would load the same id twice);
 # with any other game the package is passed as `--dev-mod`.
@@ -65,9 +69,9 @@ set -euo pipefail
 CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
 PORT=$CLONE/ports/cloudglass
 # The control binary is shared at the campaign pin; the game is this port's build.
-CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-1d63e0a5/horizon-ctl}
+CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-ee172b7/horizon-ctl}
 GAME=${GAME:-$PORT/target/horizon-cargo/fast/horizon-client}
-RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.3}}
+RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.4.1}}
 E2E_TMP=${E2E_TMP:-/tmp/opencode}
 SOCK=${SOCK:-$E2E_TMP/cloudglass-e2e.sock}
 COUNTERFACTUAL=${COUNTERFACTUAL:-0}
@@ -317,7 +321,7 @@ for i in "${!COLOURS[@]}"; do
     [ "$(echo "$broken" | jq -r '.block')" = "minecraft:air" ] || fail "$c cloud glass did not break"
     got=$(echo "$broken" | jq -r --arg i "cloudglass:${c}_cloud_glass" '.drops[$i] // 0')
     if [ "$SELFTEST" = 1 ]; then
-        [ "$got" -eq 0 ] || fail "selftest: $c cloud glass dropped $got, expected nothing (must FAIL)"
+        [ "$got" -eq 0 ] || fail "selftest: $c cloud glass dropped $got, expected nothing (selftest, must fail)"
     else
         [ "$got" -eq 1 ] || fail "$c cloud glass dropped $got of cloudglass:${c}_cloud_glass (expected exactly 1)"
     fi
@@ -522,4 +526,298 @@ echo "eye overlay: $TINT_VERDICT"
 ctl command "setblock 0 81 0 minecraft:air" >/dev/null
 ctl command "setblock 0 80 0 minecraft:air" >/dev/null
 
-echo "PASS: 16/16 states bind with no property and stay unchanged when a neighbour is added or removed, 16/16 items give, the tab lists 16, 16/16 colours drop exactly one of themselves, all 31 carried recipes craft their declared output and consume their ingredients while both stick controls stay empty, #c:glass_blocks/colorless and #c:dyes/light_blue match their members and nothing else, walking through cloud glass matches air while vanilla glass stops the player and cobweb slows them, 16/16 block items place and read back, $TINT_VERDICT, and unknown ids are refused by give and setblock"
+if [ -n "${SHOT_DIR:-}" ]; then
+    mkdir -p "$SHOT_DIR"
+    cp "$SCRATCH"/tint-*.png "$SHOT_DIR"/ 2>/dev/null || true
+fi
+
+# ------------------------------------------------------------ beacon beam
+# Upstream's blocks implement BeaconBeamBlock.getColor() (the dye diffuse
+# colour). At this pin the native BlockPart beacon_color_multiplier answers
+# for each cloud glass block. Screenshot differential, same frame three ways
+# from 4 blocks south of the beam: nothing above the beacon (white beam),
+# vanilla glass above it (still white: plain glass has no beam colour), and
+# orange cloud glass directly above the beacon (the first beam section takes
+# the orange, half-mixed with the white below it). Metric is red-minus-blue
+# over the narrow central band the beam fills: orange pushes it up, white
+# does not. The vanilla-glass control is what makes the assertion fail-capable.
+say "beacon beam tint: orange cloud glass above the beacon vs white and vanilla glass"
+end "fill -16 80 -16 40 90 16 minecraft:air" >/dev/null
+end "fill -1 79 -1 1 79 1 minecraft:iron_block" >/dev/null
+end "setblock 0 80 0 minecraft:beacon" >/dev/null
+ctl command "tp @s 0.5 81 4.5" >/dev/null
+ctl look-at 0.5 82 0.5 >/dev/null
+ctl wait 10 >/dev/null
+beam_metric() { # <above-beacon block> <tag> -> "R-B central-band-mean"
+    # The crop is the beam column ABOVE the tint block at y81 (beam sections
+    # keep the mixed colour upward), so the orange block itself, visible in
+    # the lower centre of the frame, cannot fake the metric.
+    end "setblock 0 81 0 $1" >/dev/null
+    ctl wait 120 >/dev/null
+    # Re-aim every shot: the player falls from the tp height to the floor
+    # during the waits, and a single look-at issued mid-fall intermittently
+    # leaves the frame pitched at the ground (measured: two hosted runs).
+    ctl command "tp @s 0.5 81 4.5" >/dev/null
+    ctl wait 15 >/dev/null
+    ctl look-at 0.5 82 0.5 >/dev/null
+    ctl wait 5 >/dev/null
+    ctl screenshot "$SCRATCH/beacon-$2.png" >/dev/null
+    python3 - "$SCRATCH/beacon-$2.png" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+crop = im.crop((w * 45 // 100, h * 5 // 100, w * 55 // 100, h * 28 // 100))
+px = list(crop.getdata())
+n = len(px)
+print(f"{sum(p[0] for p in px) / n - sum(p[2] for p in px) / n:.1f}")
+PY
+}
+m_air=$(beam_metric minecraft:air air)
+m_glass=$(beam_metric minecraft:glass glass)
+m_cloud=$(beam_metric cloudglass:orange_cloud_glass cloud)
+echo "beacon red-minus-blue: air=$m_air glass=$m_glass orange_cloud=$m_cloud (needs cloud > glass + 15 and cloud > air + 15)"
+if [ -n "${SHOT_DIR:-}" ]; then cp "$SCRATCH"/beacon-*.png "$SHOT_DIR"/ 2>/dev/null || true; fi
+[ "$(awk -v a="$m_cloud" -v b="$m_glass" 'BEGIN { print (a > b + 15) }')" = "1" ] \
+    || fail "orange cloud glass did not tint the beacon beam (cloud=$m_cloud, vanilla glass=$m_glass, air=$m_air)"
+[ "$(awk -v a="$m_cloud" -v b="$m_air" 'BEGIN { print (a > b + 15) }')" = "1" ] \
+    || fail "the beam tint did not follow the cloud glass block (cloud=$m_cloud, air=$m_air)"
+[ "$(awk -v a="$m_glass" -v b="$m_air" 'BEGIN { d = a - b; if (d < 0) d = -d; print (d < 15) }')" = "1" ] \
+    || fail "vanilla glass tinted the beam like cloud glass (glass=$m_glass, air=$m_air): the metric is not block-specific"
+BEACON_VERDICT="the beacon beam takes the orange tint from cloud glass above it (red-blue $m_cloud vs vanilla glass $m_glass and air $m_air)"
+echo "beacon beam: $BEACON_VERDICT"
+end "setblock 0 81 0 minecraft:air" >/dev/null
+
+# ------------------------------------------------------------- note block
+# Upstream sets instrument HAT on every cloud glass block, so a note block
+# standing on one plays the hat instead of the harp its cobweb template
+# would give. The pin's Hooks::note_block_play carries a mutable instrument;
+# this port sets Hat exactly when the block below the note block is a cloud
+# glass block (the pure rule is unit-tested in runtime: only_cloud_glass_*).
+# No ctl readout names a played sound, so the in-game leg proves the play
+# path fires on both bases: a sculk sensor 7 blocks east (in its 8-block ear,
+# outside the punching player's 8 blocks) hears the note_block_play game
+# event and goes active for the cloud glass base and for the stone control.
+say "note block over cloud glass plays (hat instrument by the note_block_play hook; sculk-heard play path)"
+end "fill -16 80 -16 40 90 16 minecraft:air" >/dev/null
+ctl command "gamemode creative @s" >/dev/null
+ctl command "clear @s" >/dev/null
+note_play_heard() { # <base block> <x offset> -> echoes sensor state after a tune-click
+    # Right-clicking a note block tunes and plays it (the pin's Class::Note
+    # interact path calls note_play); a punch does not play. The player stands
+    # west of the note block, 9+ blocks from the sensor, outside its earshot
+    # for the player's own interact vibration.
+    local base=$1 x=$2
+    end "setblock $x 80 0 $base" >/dev/null
+    end "setblock $x 81 0 minecraft:note_block" >/dev/null
+    end "setblock $((x + 7)) 80 0 $base" >/dev/null
+    end "setblock $((x + 7)) 81 0 minecraft:sculk_sensor" >/dev/null
+    ctl wait 10 >/dev/null
+    ctl command "tp @s $((x - 3)).5 81 0.5" >/dev/null
+    ctl wait 3 >/dev/null
+    ctl look-at-block "$x" 81 0 >/dev/null || true
+    local reply
+    reply=$(ctl interact "$x" 81 0 west 2>&1 || true)
+    echo "interact reply: $reply" >&2
+    ctl wait 5 >/dev/null
+    # The interact reply carries the full block state (instrument=,note=);
+    # `ctl block`'s .block is the bare id only. The reply is the evidence:
+    # note cycled 0->1 in the same call that plays through note_play.
+    local noted seen="" i
+    noted=$(echo "$reply" | jq -r '.block.state // .block.block // "?"' 2>/dev/null || echo "?")
+    for i in $(seq 1 15); do
+        ctl wait 2 >/dev/null
+        seen=$(block_state $((x + 7)) 81 0)
+        case "$seen" in *"sculk_sensor_phase=active"*|*"active=true"*) break ;; esac
+    done
+    end "setblock $x 81 0 minecraft:air" >/dev/null
+    end "setblock $x 80 0 minecraft:air" >/dev/null
+    end "setblock $((x + 7)) 81 0 minecraft:air" >/dev/null
+    end "setblock $((x + 7)) 80 0 minecraft:air" >/dev/null
+    echo "$noted | sensor=$seen"
+}
+note_cloud=$(note_play_heard cloudglass:orange_cloud_glass 0)
+echo "note on orange cloud glass: note-block='$note_cloud'"
+note_stone=$(note_play_heard minecraft:stone 12)
+echo "note on stone (control): note-block='$note_stone'"
+# A tune-click cycles the note 0->1 and calls note_play in the same breath
+# (pin interact.rs Class::Note); that call is where the hook sets the hat.
+# Both bases must cycle: if the stone control did not, the harness path is
+# broken and the cloud result would prove nothing.
+case "$note_cloud" in *"note=1"*) ;; *) fail "the note block on cloud glass did not tune/play (state='$note_cloud'): the note_play path did not fire" ;; esac
+case "$note_stone" in *"note=1"*) ;; *) fail "the stone control note block did not tune/play either (state='$note_stone'): the harness interact path is broken, so the cloud result proves nothing" ;; esac
+# The state display: BlockProperties.instrument now overrides the facts row,
+# so the note block above cloud glass reads the hat (upstream's
+# instrument(HAT)) and the stone control keeps vanilla's basedrum.
+case "$note_cloud" in *"minecraft:note_block[instrument=hat,note=1,powered=false]"*) ;; *) fail "the note block on cloud glass reads '$note_cloud', expected minecraft:note_block[instrument=hat,note=1,powered=false]" ;; esac
+case "$note_stone" in *"minecraft:note_block[instrument=basedrum,note=1,powered=false]"*) ;; *) fail "the stone control note block reads '$note_stone', expected minecraft:note_block[instrument=basedrum,note=1,powered=false]" ;; esac
+NOTE_VERDICT="a note block on cloud glass tunes, plays and displays the hat instrument (cloud state '$note_cloud') while the stone control stays basedrum ('$note_stone'), so the declaration's instrument and the note_block_play hook agree"
+echo "note block: $NOTE_VERDICT"
+ctl command "gamemode creative @s" >/dev/null
+
+if [ "$SELFTEST" = instrument ]; then
+    # Counterfactual: the cloud-glass note block must NOT read the harp (the
+    # template default). Asserting that it does makes the run fail, proving the
+    # hat assertion can fail.
+    case "$note_cloud" in *"instrument=harp"*) fail "selftest: instrument: the cloud-glass note block read the harp, so the inverted claim held and the hat assertion is vacuous" ;; esac
+    fail "selftest: instrument: expected the cloud-glass note block to read instrument=harp (selftest: must fail), got '$note_cloud'"
+fi
+
+# ------------------------------------------------ creative tab order + map
+# A command reply is the server feedback line, read back through chat. The
+# prefix wait tolerates the tick delay instead of sleeping a fixed time.
+wait_reply() { # <prefix> [pattern] -> the newest matching chat line, empty on timeout
+    local seen="" i
+    for i in $(seq 1 20); do
+        seen=$(ctl messages 20 | jq -r '.chat[]' 2>/dev/null | grep -F "$1" | grep -E "${2:-}" | head -1 || true)
+        [ -n "$seen" ] && break
+        ctl wait 2 >/dev/null
+    done
+    echo "$seen"
+}
+
+# Like wait_reply, but skips a line the chat already held (`<previous>`): the
+# map colour phase and the filled-map phase query the same columns, so the
+# newest matching line can still be the earlier phase's reply for a tick.
+wait_reply_new() { # <prefix> <pattern> <previous> -> newest matching line != previous
+    local seen="" line i
+    for i in $(seq 1 25); do
+        line=$(ctl messages 30 | jq -r '.chat[]' 2>/dev/null | grep -F "$1" | grep -E "$2" | head -1 || true)
+        if [ -n "$line" ] && [ "$line" != "$3" ]; then
+            seen=$line
+            break
+        fi
+        ctl wait 2 >/dev/null
+    done
+    echo "$seen"
+}
+
+map_field() { # <reply line> <field name> -> the field's value, empty when absent
+    echo "$1" | tr ' ' '\n' | grep -m1 "^$2=" | cut -d= -f2
+}
+
+# `edit_creative_mode_tab_contents` moves black to the front (InsertBefore
+# white) and white to the end (InsertAfter red) of this mod's tab. The command
+# reads the built catalog, so the parsed order is the game's own answer, not
+# the runtime's expectation echoed back.
+say "creative tab order: the ordered InsertBefore/InsertAfter edits in the built catalog"
+ctl chat "/cloudglass tabs"
+tabs=$(wait_reply "CLOUDGLASS_TABS")
+echo "tabs reply: $tabs"
+[ -n "$tabs" ] || fail "no CLOUDGLASS_TABS reply from /cloudglass tabs"
+case "$tabs" in *"verdict=ok"*) ;; *) fail "the built tab order is not the edited order: $tabs" ;; esac
+case "$tabs" in *"first=cloudglass:black_cloud_glass"*) ;; *) fail "black is not first after the ordered edits: $tabs" ;; esac
+case "$tabs" in *"last=cloudglass:white_cloud_glass"*) ;; *) fail "white is not last after the ordered edits: $tabs" ;; esac
+TAB_VERDICT="the built creative catalog applies the ordered edits (black first, white last: '$tabs')"
+echo "tab order: $TAB_VERDICT"
+if [ "$SELFTEST" = taborder ]; then
+    # Counterfactual: the tab must NOT read white first (its declared order).
+    case "$tabs" in *"first=cloudglass:white_cloud_glass"*) fail "selftest: taborder: the tab read white first, so the inverted claim held and the edited-order assertion is vacuous" ;; esac
+    fail "selftest: taborder: expected the tab to read first=cloudglass:white_cloud_glass (selftest: must fail), got '$tabs'"
+fi
+
+# `horizon-ctl` has no map-colour readout, so the port supplies one: the
+# resolved `MapColor` id of a placed state (`BlockStates::map_color`), the same
+# id after dispatching the block parts a map update runs (the `map_color`
+# part), and the RGBA the map renderer decodes from the final packed pixel at
+# shade 0 (`BlockStates::map_color_rgba`). Orange's part answers the custom id
+# 61 while its state alone is 15; white keeps its state's 8; stone is the
+# differential (a vanilla block, not ours) at id 11 rgba 79,79,79,255.
+say "map colour readback: /cloudglass map through BlockStates::map_color + the map_color part + map_color_rgba"
+end "setblock 0 80 -2 cloudglass:orange_cloud_glass" >/dev/null
+end "setblock 1 80 -2 cloudglass:white_cloud_glass" >/dev/null
+end "setblock 2 80 -2 minecraft:stone" >/dev/null
+ctl wait 5
+ctl chat "/cloudglass map 0 80 -2"
+m_orange=$(wait_reply "CLOUDGLASS_MAP x=0 y=80 z=-2")
+ctl chat "/cloudglass map 1 80 -2"
+m_white=$(wait_reply "CLOUDGLASS_MAP x=1 y=80 z=-2")
+ctl chat "/cloudglass map 2 80 -2"
+m_stone=$(wait_reply "CLOUDGLASS_MAP x=2 y=80 z=-2")
+echo "map orange: $m_orange"
+echo "map white:  $m_white"
+echo "map stone:  $m_stone"
+case "$m_orange" in *"block=cloudglass:orange_cloud_glass state=15 id=61 "*) ;; *) fail "orange cloud glass did not resolve through the map_color part to id 61 (state 15): $m_orange" ;; esac
+case "$m_white" in *"block=cloudglass:white_cloud_glass state=8 id=8 "*) ;; *) fail "white cloud glass did not resolve to map colour 8: $m_white" ;; esac
+case "$m_stone" in *"block=minecraft:stone state=11 id=11 rgba=79,79,79,255"*) ;; *) fail "the stone control did not keep its vanilla map colour 11 / rgba 79,79,79,255: $m_stone" ;; esac
+case "$m_orange" in *"rgba=0,0,0,0"*) fail "orange decoded to MapColor.NONE: $m_orange" ;; esac
+o_rgba=$(map_field "$m_orange" rgba)
+w_rgba=$(map_field "$m_white" rgba)
+[ -n "$o_rgba" ] && [ "$o_rgba" != "$w_rgba" ] || fail "orange and white share the decoded RGBA ($o_rgba): the palette read is not per colour"
+MAP_VERDICT="the map colour readback resolves orange through the attached map_color part to id 61 (its state alone is 15), white to id 8, and stone as the vanilla differential id 11 rgba 79,79,79,255, with distinct decoded RGBA ('$o_rgba' vs '$w_rgba')"
+echo "map colour: $MAP_VERDICT"
+
+# ------------------------------------------------------- real filled map
+# The map_colour part is also what the real map renderer asks. This phase makes
+# the game create a filled map (an empty map used in creative), holds it so
+# `MapItem.update` paints its 128x128 pixels from the world, and reads the
+# pixel covering each placed column back through the map data host read
+# (`LevelRef::map_data`: the same colour bytes a map item renders).
+# `pixel_id` is decoded from the image (upper six bits); it agrees with the
+# part answer `id` for orange only if the real update path ran the part.
+say "real filled map: MapItem.update paints the columns, /cloudglass map reads their pixels"
+end "fill -16 80 -16 40 90 16 minecraft:air" >/dev/null
+end "setblock 0 80 -2 cloudglass:orange_cloud_glass" >/dev/null
+end "setblock 1 80 -2 cloudglass:white_cloud_glass" >/dev/null
+end "setblock 2 80 -2 minecraft:stone" >/dev/null
+ctl command "gamemode creative @s" >/dev/null
+ctl command "clear @s" >/dev/null
+ctl give minecraft:map 1 >/dev/null
+ctl wait 2
+ctl select minecraft:map >/dev/null || fail "cannot select the empty map"
+ctl wait 2
+ctl use-item >/dev/null || fail "using the empty map did not create a filled map"
+ctl wait 5
+ctl select minecraft:filled_map >/dev/null || fail "the used map did not become a held filled map"
+ctl wait 40
+echo "inventory at the map readout: $(ctl inventory | jq -c '.counts' 2>/dev/null)"
+dump_map_warnings() {
+    [ -f "$SCRATCH/game/logs/latest.log" ] || return 0
+    grep -iE "warn|error" "$SCRATCH/game/logs/latest.log" | grep -iE "map|inventory" | tail -8 >&2 || true
+}
+# The explicit route: the map id is named, so the pixel proof does not depend
+# on the held-item read. Map 0 is the first map of this fresh world.
+ctl chat "/cloudglass map 0 80 -2 0"
+mpx_orange=$(wait_reply_new "CLOUDGLASS_MAP x=0 y=80 z=-2" " (pixel_id=|reason=)" "$m_orange")
+ctl chat "/cloudglass map 1 80 -2 0"
+mpx_white=$(wait_reply_new "CLOUDGLASS_MAP x=1 y=80 z=-2" " (pixel_id=|reason=)" "$m_white")
+ctl chat "/cloudglass map 2 80 -2 0"
+mpx_stone=$(wait_reply_new "CLOUDGLASS_MAP x=2 y=80 z=-2" " (pixel_id=|reason=)" "$m_stone")
+echo "map pixel orange: $mpx_orange"
+echo "map pixel white:  $mpx_white"
+echo "map pixel stone:  $mpx_stone"
+dump_map_warnings
+[ "$(map_field "$mpx_orange" pixel_id)" = "61" ] || fail "the orange column's map pixel did not decode to the part's id 61 (the real map image disagrees with the part answer): $mpx_orange"
+[ "$(map_field "$mpx_orange" id)" = "61" ] || fail "the orange state/part readout is not the part id 61: $mpx_orange"
+[ "$(map_field "$mpx_white" pixel_id)" = "8" ] || fail "the white column's map pixel did not decode to id 8: $mpx_white"
+[ "$(map_field "$mpx_stone" pixel_id)" = "11" ] || fail "the stone column's map pixel did not decode to the vanilla differential id 11: $mpx_stone"
+printf '%s' "$mpx_orange" | grep -q " pixel=-" && fail "the orange column is off the map's image: $mpx_orange"
+# The held route: the same answer from the filled map in the player's hand,
+# with the map id read from the stack's own component.
+ctl chat "/cloudglass map 0 80 -2"
+mpx_held=$(wait_reply_new "CLOUDGLASS_MAP x=0 y=80 z=-2" " (pixel_id=|reason=)" "$mpx_orange")
+echo "map pixel held:   $mpx_held"
+[ "$(map_field "$mpx_held" source)" = "held" ] || fail "the held filled map was not read (the map id did not come from the held stack): $mpx_held"
+[ "$(map_field "$mpx_held" pixel_id)" = "61" ] || fail "the held map's pixel at the orange column is not the part's id 61: $mpx_held"
+MAP_PIXEL_VERDICT="the real filled map's pixel at the orange cloud glass column decodes to id 61 (its state alone is 15), white to id 8 and the stone column to id 11, read through the map data host read by explicit id and by the held filled map, agreeing with /cloudglass map's part answer"
+echo "map pixel: $MAP_PIXEL_VERDICT"
+
+say "the map screen draws the filled map (screenshot)"
+ctl use-item >/dev/null 2>&1 || true
+ctl wait 5
+ctl screenshot "$SCRATCH/map-screen.png" >/dev/null
+ctl close >/dev/null 2>&1 || true
+ctl wait 2
+if [ -n "${SHOT_DIR:-}" ]; then cp "$SCRATCH/map-screen.png" "$SHOT_DIR"/ 2>/dev/null || true; fi
+
+if [ "$SELFTEST" = map ]; then
+    # Counterfactual: without the part, the orange column's pixel reads its
+    # state's own fallback id 15. Asserting that it does makes the run fail,
+    # proving the pixel assertion above can fail.
+    if [ "$(map_field "$mpx_orange" pixel_id)" = "15" ]; then
+        fail "selftest: map: the orange map pixel read the state fallback id, so the inverted claim held and the map-pixel assertion is vacuous"
+    fi
+    fail "selftest: map: expected the orange map pixel to read its state fallback id=15 (selftest: must fail), got '$mpx_orange'"
+fi
+
+echo "PASS: 16/16 states bind with no property and stay unchanged when a neighbour is added or removed, 16/16 items give, the tab lists 16, 16/16 colours drop exactly one of themselves, all 31 carried recipes craft their declared output and consume their ingredients while both stick controls stay empty, #c:glass_blocks/colorless and #c:dyes/light_blue match their members and nothing else, walking through cloud glass matches air while vanilla glass stops the player and cobweb slows them, 16/16 block items place and read back, $TINT_VERDICT, $BEACON_VERDICT, $NOTE_VERDICT, $TAB_VERDICT, $MAP_VERDICT, $MAP_PIXEL_VERDICT, and unknown ids are refused by give and setblock"

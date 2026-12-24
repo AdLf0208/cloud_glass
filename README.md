@@ -7,10 +7,11 @@ no-collision decorative glass blocks**, one per vanilla dye colour
 
 This is one flat SDK package (mod API `0.2`): the blocks are content in
 `assets/` and `data/`, and `src/` carries the port's colour-registry model plus
-the mod's one code behaviour, the client eye tint: while the block containing
-the player's eye is a Cloud Glass block, the frame is filled with that dye's
-diffuse colour at alpha `0x80`, as upstream's `ClientTick` layer does. The
-package registers nothing from Rust.
+the mod's code behaviours: the client eye tint (while the block containing the
+player's eye is a Cloud Glass block, the frame is filled with that dye's
+diffuse colour at alpha `0x80`, as upstream's `ClientTick` layer does), the
+note-block hat instrument, the ordered creative-tab edits and two readback
+commands (`/cloudglass tabs`, `/cloudglass map`).
 
 ## Build and check
 
@@ -53,9 +54,9 @@ fail-capable.
 
 | Path | Files | What |
 |---|---:|---|
-| `horizon-mod.toml` | 1 | the only manifest: `cloudglass` 0.2.2, API 0.2, `[native]` pin |
-| `Cargo.toml`, `src/lib.rs`, `src/support.rs` | 3 | one crate; the `impl Hooks` answering `gui_layer_pre`, and its glue |
-| `src/runtime.rs` | 1 | the carried pure colour registry, the overlay ARGB and the eye-block rule, 10 tests |
+| `horizon-mod.toml` | 1 | the only manifest: `cloudglass` 0.2.6, API 0.2, `[native]` pin |
+| `Cargo.toml`, `src/lib.rs`, `src/support.rs` | 3 | one crate; the `impl Hooks` answering `gui_layer_pre`, `note_block_play`, the ordered creative-tab edit and the two readback commands, and its glue |
+| `src/runtime.rs` | 1 | the carried pure colour registry, the overlay ARGB, the eye-block rule, the edited tab order, the packed map pixel and its decode, the map-column-to-pixel rule and the map-colour part override, 18 tests |
 | `assets/cloudglass/blockstates/` | 16 | single-variant cube blockstates |
 | `assets/cloudglass/models/block/` | 16 | `cube_all`, `force_translucent` |
 | `assets/cloudglass/items/` | 16 | 26.3 item model definitions |
